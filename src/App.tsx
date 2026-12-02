@@ -123,11 +123,11 @@ export default function App() {
       const c = api.current?.counts()
       return { p: s.n + (c?.pan ?? 0), u: s.u + (c?.under ?? 0), r: rooms, l: linePushes }
     }
-    const peak = (focus: 'line' | 'room', every = 0) => {
+    const peak = (focus: 'line' | 'room', every = 0, quiet = false) => {
       if (SHOT || !api.current) return
       const p = { snap: api.current.snapshot(focus), data: data() }
       if (every) peakEvery('sweep', every, p)
-      else sharePeak('sweep', p)
+      else sharePeak('sweep', p, quiet)
     }
     // once per page (StrictMode runs this effect twice in development)
     if (!SHOT && !booted) {
@@ -220,7 +220,8 @@ export default function App() {
           if (!SHOT) track('sofa_return', { item: item === 'sock' ? 'sock' : 'token' })
           if (item === 'sock') {
             oneLine('sweep_g9')
-            peak('line')
+            // a quiet peak (no slip), so the slip does not keep void's bubble from showing beside the sock
+            peak('line', 0, true)
             // an event link to void, beside the sock, 2.6 s after the line
             if (!SHOT) offer('sweep', 'sock', () => api.current?.sockAt() ?? null, 2600)
           }

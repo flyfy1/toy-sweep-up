@@ -934,7 +934,7 @@ export function startGame(host: HTMLElement, hooks: GameHooks, cjk: boolean, roo
   }
 
   // ---------------------------------------------------------------- drawing
-  function draw() {
+  function draw(withBroom = true) {
     const g = fx.g
     g.setTransform(1, 0, 0, 1, 0, 0)
     g.clearRect(0, 0, fx.c.width, fx.c.height)
@@ -975,7 +975,7 @@ export function startGame(host: HTMLElement, hooks: GameHooks, cjk: boolean, roo
     g.drawImage(panC, -pan.ox, -pan.oy, pan.spr.w, pan.spr.h)
     // the carried pieces
     for (const p of sw.carried) drawPiece(g, p)
-    drawBroom(g)
+    if (withBroom) drawBroom(g)
   }
 
   function drawBroom(g: CanvasRenderingContext2D) {
@@ -1324,6 +1324,8 @@ export function startGame(host: HTMLElement, hooks: GameHooks, cjk: boolean, roo
   raf = requestAnimationFrame(tick)
   ;(window as unknown as { __sweep: unknown }).__sweep = {
     frameMs,
+    coinAt: () => itemAt('coin'),
+    sockAt: () => itemAt('sock'),
     /** a scripted stroke through the live model, for the frame-cost check */
     stroke(ax: number, ay: number, bx: number, by: number, lift = true) {
       scripted(ax, ay, bx, by, lift)
@@ -1354,7 +1356,8 @@ export function startGame(host: HTMLElement, hooks: GameHooks, cjk: boolean, roo
     coinAt: () => itemAt('coin'),
     snapshot(focus: 'line' | 'room' = 'line') {
       flushDirty()
-      draw()
+      // the picture is of the pan and its line: without the broom on top of them (the next frame puts it back)
+      draw(false)
       const c = document.createElement('canvas')
       const [px, py] = panPos()
       const size = focus === 'line' ? 300 : Math.min(room.RW, room.RH)
