@@ -29,11 +29,13 @@ export function roomFor(RW: number, RH: number): Room {
   return {
     RW,
     RH,
-    door: wide ? { x0: RW * 0.5 + 60, x1: RW * 0.5 + 260 } : { x0: 186, x1: 366 },
+    // the door is on the right, and the counter pill on the left, so the whole of 「出入平安」 shows (gate 2026-12-02)
+    door: wide ? { x0: RW * 0.5 + 60, x1: RW * 0.5 + 260 } : { x0: 214, x1: 384 },
     stool: wide ? { x: RW * 0.58, y: 330 } : { x: 255, y: 300 },
     // (a little higher than the spec's 700 on a phone, so that stepped back three times it stays clear of the
     // Share and More pills)
-    pan: wide ? { x: RW - 190, y: RH - 230 } : { x: RW - 90, y: RH - 172 },
+    // (moved in and up at the gate so the whole pan shows, stepped back three times, above the Share and More pills)
+    pan: wide ? { x: RW - 190, y: RH - 230 } : { x: RW - 140, y: RH - 200 },
   }
 }
 
@@ -75,18 +77,26 @@ export function drawTerrazzo(g: CanvasRenderingContext2D, room: Room, seed = 1) 
   // fine aggregate: sand-sized grains
   for (let k = 0; k < (RW * RH) / 22; k++) {
     const r = R()
-    g.fillStyle = r < 0.45 ? 'rgba(232,228,216,0.5)' : r < 0.8 ? 'rgba(46,46,44,0.45)' : 'rgba(181,139,74,0.45)'
-    const s = 0.6 + R() * 0.8
+    g.fillStyle = r < 0.55 ? 'rgba(232,228,216,0.28)' : r < 0.75 ? 'rgba(46,46,44,0.22)' : 'rgba(181,139,74,0.28)'
+    const s = 0.5 + R() * 0.6
     g.fillRect(R() * RW, R() * RH, s, s)
   }
-  // the chips: about 2,500 at 390 x 844, irregular polygons 3 to 9 px, ground flat
+  // the chips: about 2,500 at 390 x 844, irregular polygons, ground flat. Calmed at the gate (2026-12-02) so the
+  // litter reads first: smaller, 40% less contrast against the cement, and fewer dark ones.
+  const calm = (hex: string) => {
+    const n = parseInt(hex.slice(1), 16)
+    const c = [n >> 16, (n >> 8) & 255, n & 255]
+    const base = [142, 154, 140]
+    return `rgb(${c.map((v, i) => Math.round(base[i] + 0.6 * (v - base[i]))).join(',')})`
+  }
+  const PAL = [['#E8E4D8', '#D9D4C6', '#F1EEE6'], ['#2E2E2C', '#3A3A37', '#23231F'], ['#B58B4A', '#A57B3E', '#C49B5C']].map((l) => l.map(calm))
   const chips = Math.round((2500 * RW * RH) / (390 * 844))
   for (let k = 0; k < chips; k++) {
     const r = R()
-    const col = r < 0.55 ? ['#E8E4D8', '#D9D4C6', '#F1EEE6'] : r < 0.85 ? ['#2E2E2C', '#3A3A37', '#23231F'] : ['#B58B4A', '#A57B3E', '#C49B5C']
+    const col = r < 0.66 ? PAL[0] : r < 0.82 ? PAL[1] : PAL[2]
     const x = R() * RW
     const y = R() * RH
-    const size = 3 + Math.pow(R(), 1.8) * 6
+    const size = 2.2 + Math.pow(R(), 2) * 4
     const n = 4 + Math.floor(R() * 4)
     const rot = R() * Math.PI * 2
     g.beginPath()
@@ -102,8 +112,8 @@ export function drawTerrazzo(g: CanvasRenderingContext2D, room: Room, seed = 1) 
     g.fillStyle = col[Math.floor(R() * 3)]
     g.fill()
     // ground flat: a faint lit edge on the top-left, a thin cement seam
-    if (size > 5) {
-      g.strokeStyle = 'rgba(90,100,88,0.35)'
+    if (size > 4.5) {
+      g.strokeStyle = 'rgba(90,100,88,0.25)'
       g.lineWidth = 0.35
       g.stroke()
     }
@@ -354,9 +364,9 @@ function drawDoor(g: CanvasRenderingContext2D, room: Room, cjk: boolean) {
   g.stroke()
   // the words, their tops cut off by the top of the screen
   g.save()
-  g.translate((x0 + x1) / 2, 22)
+  g.translate((x0 + x1) / 2, 24)
   g.fillStyle = '#E9C36A'
-  g.font = `700 30px ${cjk ? '"Songti SC","STSong","Noto Serif SC",serif' : '"Songti SC","Noto Serif SC",serif'}`
+  g.font = `700 ${Math.min(30, (x1 - x0 - 50) / 4)}px ${cjk ? '"Songti SC","STSong","Noto Serif SC",serif' : '"Songti SC","Noto Serif SC",serif'}`
   g.textAlign = 'center'
   g.textBaseline = 'middle'
   g.fillText('出入平安', 0, 0)

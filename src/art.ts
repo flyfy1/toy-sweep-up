@@ -449,7 +449,7 @@ export function bakeSock(S: number): Spr {
 }
 
 /** an arcade token: plain brass with a star, no value, no writing */
-export function bakeCoin(S: number): Spr {
+export function bakeCoin(S: number, back = false): Spr {
   const d = 22
   const { c, g } = mk(d + 4, d + 4, S)
   g.translate((d + 4) / 2, (d + 4) / 2)
@@ -467,6 +467,15 @@ export function bakeCoin(S: number): Spr {
   g.beginPath()
   g.arc(0, 0, r - 2, 0, Math.PI * 2)
   g.stroke()
+  if (back) {
+    // the reverse: plain, two rings and a milled dot
+    for (const rr of [5.5, 2.5]) {
+      g.beginPath()
+      g.arc(0, 0, rr, 0, Math.PI * 2)
+      g.stroke()
+    }
+    return { c, w: d + 4, h: d + 4 }
+  }
   g.beginPath()
   for (let k = 0; k < 10; k++) {
     const a = -Math.PI / 2 + (k * Math.PI) / 5

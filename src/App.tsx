@@ -163,7 +163,7 @@ export default function App() {
     <>
       <div ref={host} />
       {UI && (
-        <div className="pointer-events-none fixed inset-x-0 top-3 z-10 flex justify-center select-none">
+        <div className="pointer-events-none fixed left-3 top-3 z-10 flex select-none">
           <span className={`${LIGHT_PILL} tabular-nums`}>{t('sweep_count', counts)}</span>
         </div>
       )}

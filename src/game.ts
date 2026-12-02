@@ -9,6 +9,7 @@
 import { AHEAD, CELL, Grid, HALF, type Kind, type Piece, RADIUS, type StepResult, Sweeper, edgeCentre, lineLength, lineWeight, rng, slipDistance } from './model'
 import { BROOM, PAN, type Spr, bakeBroom, bakeCoin, bakeNuts, bakePan, bakePeel, bakeSeeds, bakeShells, bakeSock, bakeWrappers, silhouette } from './art'
 import { DOOR, SOFA, STOOL_R, type Room, drawClean, drawDusty, drawHighlight, drawTop, roomFor } from './scene'
+import { sound } from './sound'
 
 const Q = new URLSearchParams(location.search)
 const SHOT = Q.get('shot')
@@ -25,7 +26,7 @@ const MAX_BACK = 3
 const HOLD_MS = 400
 const SHOW_IN_PAN = 80
 /** the line lies this far out from the lip */
-const LINE_OFF = 12
+const LINE_OFF = 6
 
 export interface Counts {
   /** this visit */
@@ -51,12 +52,21 @@ export interface GameHooks {
   onStool?(hits: number): void
   onSofaReturn?(item: 'sock' | 'coin'): void
   onRoomDone?(room: number, secs: number, strokes: number): void
+  /** a hold on the pan on New Year's Day */
+  onDumpBlocked?(): void
+  /** the token was tapped (it flips) */
+  onTapCoin?(): void
+  /** the sender's pieces spilled out from under the sofa */
+  onGiftSpill?(n: number): void
 }
 
 export interface GameApi {
   counts(): Counts
   panAt(): readonly [number, number]
   lineAt(): readonly [number, number] | null
+  /** the sock and the token on the floor, in CSS px (portal anchors) */
+  sockAt(): readonly [number, number] | null
+  coinAt(): readonly [number, number] | null
   snapshot(focus?: 'line' | 'room'): HTMLCanvasElement
   dispose(): void
 }
@@ -72,6 +82,12 @@ interface Line {
   lat: number
   /** fixed speck offsets */
   specks: { s: number; o: number; r: number; k: number }[]
+  seed: number
+  /** the baked lint, its size (design units) and the length it was baked at */
+  c?: HTMLCanvasElement
+  cw: number
+  ch: number
+  baked?: number
 }
 
 interface Layout {
@@ -91,7 +107,14 @@ function layoutFor(W: number, H: number): Layout {
 
 type Sprites = Record<Kind, Spr[]> & { shadow: Record<Kind, Spr[]> }
 
-export function startGame(host: HTMLElement, hooks: GameHooks, cjk: boolean, roomNo0: number): GameApi {
+export interface GameOpts {
+  /** New Year's Day: the pan cannot be emptied */
+  firstDay?: boolean
+  /** a recipient's first room: this many of the sender's pieces are under the sofa (at most 200) */
+  gift?: number
+}
+
+export function startGame(host: HTMLElement, hooks: GameHooks, cjk: boolean, roomNo0: number, opts: GameOpts = {}): GameApi {
   const mkCanvas = (alpha = true) => {
     const c = document.createElement('canvas')
     c.style.position = 'fixed'
@@ -137,6 +160,10 @@ export function startGame(host: HTMLElement, hooks: GameHooks, cjk: boolean, roo
   let done: { at: number } | null = null
   let sockOut = false
   let coinOut = false
+  let dumping: { at: number } | null = null
+  /** this visit's pieces under the sofa (for the sock and the token) and the sender's, waiting to spill out */
+  let gift = Math.max(0, Math.min(200, opts.gift || 0))
+  let lastMove = { t: 0, x: 0, y: 0 }
   const frameMs: number[] = []
   let now = performance.now()
 
@@ -276,7 +303,7 @@ export function startGame(host: HTMLElement, hooks: GameHooks, cjk: boolean, roo
       nut: bakeNuts(S),
       peel: bakePeel(S),
       sock: [bakeSock(S)],
-      coin: [bakeCoin(S)],
+      coin: [bakeCoin(S), bakeCoin(S, true)],
     }
     const shadow = {} as Record<Kind, Spr[]>
     for (const k of Object.keys(base) as Kind[]) shadow[k] = base[k].map((s) => silhouette(s, k === 'shell' || k === 'seed' ? 0.55 : 0.35))
@@ -452,75 +479,122 @@ export function startGame(host: HTMLElement, hooks: GameHooks, cjk: boolean, roo
     drawTop(top.g, room, cjk)
     drawRestAll()
     bakePanContents()
+    if (line) line.baked = undefined
   }
 
   // ---------------------------------------------------------------- the line
   function newLine(len: number, w: number): Line {
     const [px, py] = panPos()
     const R = rng(linePushes * 17 + 3)
-    const specks = Array.from({ length: 40 }, () => ({ s: R() - 0.5, o: (R() - 0.5) * 2.2 + (R() < 0.15 ? (R() - 0.5) * 4 : 0), r: 0.5 + R() * 0.5, k: R() }))
-    return { x: px + NX * LINE_OFF, y: py + NY * LINE_OFF, a: Math.atan2(TY, TX), len, w, carried: false, lat: 0, specks }
+    const specks = Array.from({ length: 40 }, () => ({ s: (R() - 0.5) * 0.95, o: (R() - 0.5) * 2.2 + (R() < 0.15 ? (R() - 0.5) * 4 : 0), r: 0.5 + R() * 0.5, k: R() }))
+    return { x: px + NX * LINE_OFF, y: py + NY * LINE_OFF, a: Math.atan2(TY, TX), len, w, carried: false, lat: 0, specks, seed: linePushes * 31 + 7, cw: 0, ch: 0 }
+  }
+  /** The line as a lint band, baked once per line (and again when its length or the screen changes): a thin shadow,
+   *  a fluffy grey band thicker in clumps and thinning at the ends, hairs sticking out, 40 specks and a crumb or two.
+   *  Its weight sets its opacity and thickness, with a floor so the faintest (0.12) is still there to see. */
+  function bakeLint(l: Line) {
+    const S = ws()
+    const thick = 0.55 + 0.45 * l.w
+    const W = l.len + 24
+    const H = 30
+    const c = l.c && l.c.width === Math.ceil(W * S) ? l.c : document.createElement('canvas')
+    c.width = Math.ceil(W * S)
+    c.height = Math.ceil(H * S)
+    const g = c.getContext('2d')!
+    g.setTransform(S, 0, 0, S, (W / 2) * S, (H / 2) * S)
+    const R = rng(l.seed)
+    const hl = l.len / 2
+    const n = Math.max(14, Math.round(l.len / 1.3))
+    const band: { x: number; y: number; w: number }[] = []
+    for (let i = 0; i <= n; i++) {
+      const t = i / n
+      const end = Math.min(1, Math.min(t, 1 - t) * 5)
+      const w = ((4.2 + 1.8 * Math.sin(t * 21 + l.seed) + 1.2 * Math.sin(t * 53) + (R() - 0.5) * 1.6) * end + 0.8) * thick
+      band.push({ x: -hl + t * l.len, y: 0.6 * Math.sin(t * 11 + l.seed) + 0.8 * (1 - (2 * t - 1) ** 2), w })
+    }
+    // the thin shadow, down and right
+    g.fillStyle = 'rgba(30,32,26,0.16)'
+    for (const b of band) {
+      g.beginPath()
+      g.ellipse(b.x + 0.8, b.y + 1.3, 1.9, b.w / 2 + 0.4, 0, 0, Math.PI * 2)
+      g.fill()
+    }
+    // the fluffy band: overlapping blobs of grey lint, darker where it is thick
+    for (const b of band) {
+      for (let j = 0; j < 3; j++) {
+        const v = 112 + Math.round(R() * 34)
+        g.fillStyle = `rgba(${v},${v - 5},${v - 13},${0.42 + R() * 0.2})`
+        g.beginPath()
+        g.ellipse(b.x + (R() - 0.5) * 2, b.y + (R() - 0.5) * b.w * 0.5, 1 + R() * 1.6, Math.max(0.5, (b.w / 2) * (0.5 + R() * 0.5)), R() * 3, 0, Math.PI * 2)
+        g.fill()
+      }
+    }
+    // a paler fuzz on top, so it reads as lint, not as a pencil line
+    for (const b of band) {
+      g.fillStyle = 'rgba(196,190,178,0.22)'
+      g.beginPath()
+      g.ellipse(b.x, b.y - b.w * 0.18, 1.6, Math.max(0.4, b.w * 0.25), 0, 0, Math.PI * 2)
+      g.fill()
+    }
+    // hairs: short curly ones all along, two or three long dark ones
+    g.lineCap = 'round'
+    const hairs = Math.round(l.len / 3)
+    for (let i = 0; i < hairs; i++) {
+      const b = band[Math.floor(R() * band.length)]
+      const a = (R() - 0.5) * Math.PI * 1.6 - Math.PI / 2 + (R() < 0.5 ? Math.PI : 0)
+      const len = 2 + R() * 4
+      g.strokeStyle = R() < 0.5 ? 'rgba(170,164,152,0.7)' : 'rgba(84,79,70,0.6)'
+      g.lineWidth = 0.3 + R() * 0.2
+      g.beginPath()
+      g.moveTo(b.x, b.y)
+      g.quadraticCurveTo(b.x + Math.cos(a + 0.8) * len * 0.6, b.y + Math.sin(a + 0.8) * len * 0.6, b.x + Math.cos(a) * len, b.y + Math.sin(a) * len)
+      g.stroke()
+    }
+    for (let i = 0; i < 3; i++) {
+      const b = band[Math.floor((0.2 + 0.3 * i) * band.length)]
+      const a = -Math.PI / 2 + (R() - 0.5) * 1.4
+      const len = 7 + R() * 6
+      g.strokeStyle = 'rgba(52,48,42,0.75)'
+      g.lineWidth = 0.35
+      g.beginPath()
+      g.moveTo(b.x, b.y)
+      g.bezierCurveTo(b.x + len * 0.3, b.y + Math.sin(a) * len * 0.4, b.x + Math.cos(a) * len * 0.7 - 2, b.y + Math.sin(a) * len * 0.8, b.x + Math.cos(a) * len, b.y + Math.sin(a) * len)
+      g.stroke()
+    }
+    // the specks of grit
+    g.fillStyle = '#6E675C'
+    for (const p of l.specks) {
+      const x = p.s * l.len
+      g.globalAlpha = 0.6 + 0.4 * p.k
+      g.fillRect(x - p.r, p.o * 1.2 - p.r, p.r * 2, p.r * 2)
+    }
+    g.globalAlpha = 1
+    // a crumb or two: a sliver of shell, a pale grain
+    const crumb = (x: number, y: number, dark: boolean) => {
+      g.fillStyle = dark ? '#2B2A28' : '#E3D9C0'
+      g.beginPath()
+      g.moveTo(x - 1.4, y)
+      g.lineTo(x + 1.6, y - 0.8)
+      g.lineTo(x + 0.6, y + 0.9)
+      g.closePath()
+      g.fill()
+    }
+    crumb(-hl * 0.42, -0.4, true)
+    crumb(hl * 0.3, 0.6, false)
+    if (l.len > 70) crumb(hl * 0.7, -0.2, true)
+    l.c = c
+    l.cw = W
+    l.ch = H
+    l.baked = l.len
   }
   function drawLine(g: CanvasRenderingContext2D, l: Line) {
+    if (!l.c || l.baked !== l.len) bakeLint(l)
     const k = ws()
     const c = Math.cos(l.a)
     const s = Math.sin(l.a)
     g.setTransform(k * c, k * s, -k * s, k * c, l.x * k, l.y * k)
-    // the soft grey smear under the specks: pale fluff, densest along the side nearest the lip (where it stopped).
-    // Its weight sets the opacity and the thickness; a floor so the faintest (0.12) is still there to see.
-    const lw = 0.5 + 0.5 * l.w
-    const thick = 0.55 + 0.45 * l.w
-    const hl = l.len / 2
-    g.lineCap = 'round'
-    // a faint wide halo, then a ragged band of pale fluff, thicker in clumps, thinning at the ends
-    g.strokeStyle = `rgba(150,143,128,${0.16 * lw})`
-    g.lineWidth = 11
-    g.beginPath()
-    g.moveTo(-hl + 4, 1.5)
-    g.quadraticCurveTo(0, 2.2, hl - 4, 1.5)
-    g.stroke()
-    const n = Math.max(12, Math.round(l.len / 1.8))
-    for (let i = 0; i <= n; i++) {
-      const t = i / n
-      const x = -hl + t * l.len
-      const end = Math.min(1, Math.min(t, 1 - t) * 6)
-      const wv = ((5.6 + 2 * Math.sin(t * 23 + l.specks[0].k * 6) + 1.3 * Math.sin(t * 57)) * end + 1) * thick
-      const y = 1.6 + 0.8 * Math.sin(t * 13) + 0.9 * (1 - (2 * t - 1) ** 2)
-      g.fillStyle = `rgba(208,202,188,${0.72 * lw})`
-      g.beginPath()
-      g.ellipse(x, y, 2.2, Math.max(0.6, wv / 2), 0, 0, Math.PI * 2)
-      g.fill()
-      g.fillStyle = `rgba(122,114,100,${0.2 * lw})`
-      g.beginPath()
-      g.ellipse(x, y + wv * 0.25, 1.6, Math.max(0.4, wv / 4), 0, 0, Math.PI * 2)
-      g.fill()
-    }
-    // the crisp edge on the lip side: the dust stops in a straight line
-    g.strokeStyle = `rgba(110,103,92,${0.55 * lw})`
-    g.lineWidth = 0.9
-    g.beginPath()
-    g.moveTo(-hl + 2, 2.6)
-    g.quadraticCurveTo(0, 3.2, hl - 2, 2.6)
-    g.stroke()
-    // the specks
-    g.fillStyle = `rgba(110,103,92,${lw})`
-    for (const p of l.specks) {
-      const x = p.s * l.len
-      const y = p.o + 1.4 * (1 - (2 * p.s) ** 2)
-      g.globalAlpha = 0.6 + 0.4 * p.k
-      g.fillRect(x - p.r, y - p.r, p.r * 2 + 0.3, p.r * 2)
-    }
-    // a few hairs of fluff in it
-    g.strokeStyle = `rgba(150,143,130,${0.7 * lw})`
-    g.lineWidth = 0.4
-    for (let i = 0; i < 8; i++) {
-      const p = l.specks[i * 5]
-      const x = p.s * l.len
-      g.beginPath()
-      g.moveTo(x - 3, p.o + 1)
-      g.lineTo(x + 3, p.o + 1.5 - p.k * 2)
-      g.stroke()
-    }
+    g.globalAlpha = 0.5 + 0.5 * l.w
+    g.drawImage(l.c!, -l.cw / 2, -l.ch / 2, l.cw, l.ch)
     g.globalAlpha = 1
   }
 
@@ -569,6 +643,7 @@ export function startGame(host: HTMLElement, hooks: GameHooks, cjk: boolean, roo
     if (d >= r) return [x, y]
     if (!stroke || !(stroke as { stool?: boolean }).stool) {
       visit.stool++
+      if (!SHOT) sound.stool()
       hooks.onStool?.(visit.stool)
       if (stroke) (stroke as { stool?: boolean }).stool = true
     }
@@ -616,6 +691,8 @@ export function startGame(host: HTMLElement, hooks: GameHooks, cjk: boolean, roo
     st.met += r.met.length
     for (const p of r.taken) {
       if (p.state === 'pan') {
+        // a pile crossing the lip: the tin, once at the start and every 20 after
+        if (st.pan % 20 === 0) sound.pan()
         inPan.push(p)
         panLoad++
         st.pan++
@@ -630,6 +707,7 @@ export function startGame(host: HTMLElement, hooks: GameHooks, cjk: boolean, roo
     if (r.ds > 0) {
       paintStreaks(ox, oy, odx, ody, r.ds)
       carryLine(r.ds)
+      nearSofa()
     }
   }
 
@@ -762,12 +840,36 @@ export function startGame(host: HTMLElement, hooks: GameHooks, cjk: boolean, roo
   }
 
   // ---------------------------------------------------------------- the pan's gestures
+  /** how many steps back the pan may take and still be wholly on the screen, above the Share and More pills */
+  function maxBack() {
+    const [hx, hy] = panHome()
+    const pts: [number, number][] = [
+      [-PAN.lip / 2 - 3, -3],
+      [PAN.lip / 2 + 3, -3],
+      [PAN.back / 2 + 4, PAN.depth + 6],
+      [-PAN.back / 2 - 4, PAN.depth + 6],
+      [0, PAN.depth + 9],
+    ]
+    for (let s = MAX_BACK; s > 0; s--) {
+      const ox = hx - NX * s * STEP_BACK
+      const oy = hy - NY * s * STEP_BACK
+      const ok = pts.every(([b, a]) => {
+        const x = ox + TX * b - NX * a
+        const y = oy + TY * b - NY * a
+        return x > 2 && x < room.RW - 2 && y < room.RH - 60
+      })
+      if (ok) return s
+    }
+    return 0
+  }
   function stepBack() {
     if (slide) return
-    if (back < MAX_BACK) {
+    if (back < maxBack()) {
       back++
+      sound.scrape()
       hooks.onStepBack?.(back)
-    } else {
+    } else if (back > 0) {
+      sound.scrape()
       // home again over 300 ms, pushing whatever line there is ahead of its lip
       slide = { from: back, at: now }
       back = 0
@@ -793,11 +895,20 @@ export function startGame(host: HTMLElement, hooks: GameHooks, cjk: boolean, roo
     }
   }
   function dump() {
+    // New Year's Day: the pan is not emptied (it stays in the corner till the fifth)
+    if (opts.firstDay) return hooks.onDumpBlocked?.()
     const n = panLoad
-    inPan = []
-    panLoad = 0
-    back = 0
-    bakePanContents()
+    if (!n) return
+    // it tips off the screen into the bin and comes back empty
+    dumping = { at: now }
+    sound.dump()
+    window.setTimeout(() => {
+      inPan = []
+      panLoad = 0
+      back = 0
+      bakePanContents()
+    }, 350)
+    window.setTimeout(() => (dumping = null), 800)
     hooks.onDump?.(n)
   }
 
@@ -826,10 +937,19 @@ export function startGame(host: HTMLElement, hooks: GameHooks, cjk: boolean, roo
     setT(g)
     if (line) drawLine(g, line)
     // the pan
-    const [px, py] = panPos()
+    let [px, py] = panPos()
     const k = ws()
-    const c = Math.cos(-Math.PI / 4)
-    const s = Math.sin(-Math.PI / 4)
+    let ang = -Math.PI / 4
+    if (dumping) {
+      // off the screen into the bin, a tip, and back
+      const t = Math.min(1, (now - dumping.at) / 800)
+      const out = Math.sin(Math.PI * t)
+      px -= NX * out * 260
+      py -= NY * out * 260
+      ang += out * 0.5
+    }
+    const c = Math.cos(ang)
+    const s = Math.sin(ang)
     g.setTransform(k * c, k * s, -k * s, k * c, px * k, py * k)
     g.drawImage(panC, -pan.ox, -pan.oy, pan.spr.w, pan.spr.h)
     // the carried pieces
@@ -878,7 +998,13 @@ export function startGame(host: HTMLElement, hooks: GameHooks, cjk: boolean, roo
     if (SHOT) return
     const [x, y] = toRoom(e)
     fx.c.setPointerCapture(e.pointerId)
+    sound.unlock()
     hooks.onFirst?.()
+    const coin = pieces.find((q) => q.kind === 'coin' && q.state === 'rest' && Math.hypot(q.x - x, q.y - y) < 18)
+    if (coin) {
+      coinTouch = { x, y, p: coin }
+      return
+    }
     if (inPanArea(x, y, 6) && !sw.carried.length) {
       const timer = window.setTimeout(() => {
         if (panTouch && !panTouch.moved) {
@@ -891,14 +1017,22 @@ export function startGame(host: HTMLElement, hooks: GameHooks, cjk: boolean, roo
     }
     startBroom(x, y)
   }
+  let coinTouch: { x: number; y: number; p: Piece } | null = null
   function startBroom(x: number, y: number) {
     pressed = true
     // the broom comes to the finger, lifted, without sweeping
     sw.place(x, y)
     sw.lifted = false
+    lastMove = { t: performance.now(), x, y }
   }
   const onMove = (e: PointerEvent) => {
     const [x, y] = toRoom(e)
+    if (coinTouch) {
+      if (Math.hypot(x - coinTouch.x, y - coinTouch.y) <= 10) return
+      coinTouch = null
+      startBroom(x, y)
+      return
+    }
     if (panTouch) {
       if (Math.hypot(x - panTouch.x, y - panTouch.y) > 10) {
         window.clearTimeout(panTouch.timer)
@@ -909,8 +1043,24 @@ export function startGame(host: HTMLElement, hooks: GameHooks, cjk: boolean, roo
     }
     if (!pressed) return
     sweepTo(x, y)
+    // the sound follows the broom's speed; backwards (lifted) it is silent at once
+    const t = performance.now()
+    const dt = Math.max(8, t - lastMove.t) / 1000
+    const speed = Math.hypot(x - lastMove.x, y - lastMove.y) / dt
+    lastMove = { t, x, y }
+    if (sw.lifted) sound.stop()
+    else sound.sweep(speed, sw.carried.length)
+    window.clearTimeout(hush)
+    hush = window.setTimeout(() => sound.stop(), 70)
   }
+  let hush = 0
   const onUp = () => {
+    sound.stop()
+    if (coinTouch) {
+      tapCoin(coinTouch.p)
+      coinTouch = null
+      return
+    }
     if (panTouch) {
       window.clearTimeout(panTouch.timer)
       panTouch = null
@@ -1077,11 +1227,60 @@ export function startGame(host: HTMLElement, hooks: GameHooks, cjk: boolean, roo
     const R = rng(item === 'sock' ? 5 : 6)
     const p = makePiece(item, x, y, R)
     p.rot = item === 'sock' ? -0.25 : 0
+    p.v = 0
     p.id = pieces.length
     pieces.push(p)
     grid.add(p)
     stamp(p)
     hooks.onSofaReturn?.(item)
+  }
+  function itemAt(kind: 'sock' | 'coin'): readonly [number, number] | null {
+    const p = pieces.find((q) => q.kind === kind && q.state === 'rest')
+    return p ? [p.x * L.k, p.y * L.k] : null
+  }
+  /** the broom's edge has come within 30 px of the sofa: it may give things back */
+  function nearSofa() {
+    const e = sw.edge
+    const [cx, cy] = edgeCentre(e)
+    const lx = Math.min(cx - e.dy * HALF, cx + e.dy * HALF)
+    if (lx > SOFA.x1 + 30 || cy < SOFA.y0 || cy > SOFA.y1) return
+    const y = Math.max(SOFA.y0 + 30, Math.min(SOFA.y1 - 30, cy + (cy > (SOFA.y0 + SOFA.y1) / 2 ? -70 : 70)))
+    if (gift) spill(gift)
+    else if (!sockOut && visitUnder() > 60) sofaReturn('sock', SOFA.x1 + 32, y)
+    else if (sockOut && !coinOut && visitUnder() > 120) sofaReturn('coin', SOFA.x1 + 22, y)
+  }
+  const visitUnder = () => visit.under
+  /** the sender's pieces come out from under the sofa over 0.6 s */
+  function spill(n: number) {
+    gift = 0
+    const R = rng(4242)
+    const kinds: Kind[] = ['shell', 'shell', 'shell', 'shell', 'wrap', 'nut']
+    const out: Piece[] = []
+    for (let i = 0; i < n; i++) {
+      const p = makePiece(kinds[i % kinds.length], SOFA.x1 + 4 + Math.pow(R(), 1.5) * 70, SOFA.y0 + 20 + R() * (SOFA.y1 - SOFA.y0 - 40), R)
+      p.id = pieces.length
+      pieces.push(p)
+      out.push(p)
+    }
+    out.sort((a, b) => a.x - b.x)
+    out.forEach((p, i) => {
+      window.setTimeout(() => {
+        grid.add(p)
+        stamp(p)
+      }, (i / out.length) * 600)
+    })
+    hooks.onGiftSpill?.(n)
+  }
+  /** a tap on the token: it flips */
+  function tapCoin(p: Piece) {
+    grid.remove(p)
+    markDirty(p.x, p.y, RADIUS.coin + 2)
+    p.v = p.v ? 0 : 1
+    grid.add(p)
+    flushDirty()
+    stamp(p)
+    sound.coin()
+    hooks.onTapCoin?.()
   }
 
   resize()
@@ -1116,8 +1315,10 @@ export function startGame(host: HTMLElement, hooks: GameHooks, cjk: boolean, roo
 
   return {
     counts: () => ({ pan: visit.pan, under: visit.under, rooms: visit.rooms }),
-    panAt: () => panPos(),
-    lineAt: () => (line ? [line.x, line.y] : null),
+    panAt: () => [panPos()[0] * L.k, panPos()[1] * L.k] as const,
+    lineAt: () => (line ? [line.x * L.k, line.y * L.k] : null),
+    sockAt: () => itemAt('sock'),
+    coinAt: () => itemAt('coin'),
     snapshot(focus: 'line' | 'room' = 'line') {
       flushDirty()
       draw()
