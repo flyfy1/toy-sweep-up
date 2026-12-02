@@ -6,7 +6,7 @@ import { MoreMenu } from './components/MoreMenu'
 import { Hint } from './components/Hint'
 import { applyMeta, t, tx, type Key } from './i18n'
 import { type GameApi, startGame } from './game'
-import { landing, live, offer, peakEvery, sharePeak, trackLanding } from './share'
+import { arrive, landing, live, offer, peakEvery, sharePeak, trackLanding } from './share'
 import { act, startAnalytics, track } from './analytics'
 import { sound } from './sound'
 
@@ -134,6 +134,9 @@ export default function App() {
       booted = true
       startAnalytics('sweep')
       trackLanding(RIVAL !== null ? { u: RIVAL } : {})
+      // a portal visit (fan's shells, fanned off the desk): a tag below Grandma's tags (top-[64px]) and the line toasts
+      // (top-[132px]), on the floor's paper
+      arrive('sweep', ['top-[176px]', 'bg-[#F1EEE4] text-[#2E2E2C] font-medium'])
     }
     // a recipient: the last person's pieces are under the sofa
     if (RIVAL && !SHOT) window.setTimeout(() => show(t('sweep_rival', { u: String(RIVAL) }), 4800), 700)
