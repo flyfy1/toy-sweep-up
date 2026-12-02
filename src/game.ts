@@ -1180,6 +1180,7 @@ export function startGame(host: HTMLElement, hooks: GameHooks, cjk: boolean, roo
         sw.edge.dy = -SQ
         break
       }
+      case 'og':
       case 'card':
       case 'line':
       case 'line4': {

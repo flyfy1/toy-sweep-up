@@ -8,6 +8,7 @@ import { applyMeta, t, tx, type Key } from './i18n'
 import { type GameApi, startGame } from './game'
 import { landing, live, offer, peakEvery, sharePeak, trackLanding } from './share'
 import { act, startAnalytics, track } from './analytics'
+import { sound } from './sound'
 
 const Q = new URLSearchParams(location.search)
 const SHOT = Q.get('shot')
@@ -254,6 +255,12 @@ export default function App() {
       live.data = data
       live.snap = () => api.current?.snapshot('line') ?? null
     }
+    // the audio context costs ~100 ms to create: do it while idle, not on the first touch
+    if (!SHOT) {
+      const ric = (window as unknown as { requestIdleCallback?: (f: () => void, o?: object) => number }).requestIdleCallback
+      if (ric) ric(() => sound.prewarm(), { timeout: 1500 })
+      else window.setTimeout(() => sound.prewarm(), 600)
+    }
     // the session, on leaving: once per new count
     let sent = ''
     const onVis = () => {
@@ -290,7 +297,7 @@ export default function App() {
           </span>
         </div>
       )}
-      {line && (
+      {line && !OG && (
         <div key={line.id} style={SHOT ? { animation: 'none' } : { animationDuration: `${line.ms}ms` }} className="sweep-line pointer-events-none fixed inset-x-0 top-[132px] z-10 flex justify-center px-6 select-none">
           <span className="max-w-[340px] text-balance rounded-2xl bg-[#2B2A28]/80 px-3.5 py-1.5 text-center text-[15px] font-medium leading-snug tracking-wide text-[#FBF6EA] shadow-[0_4px_14px_rgba(0,0,0,.25)] backdrop-blur-sm">
             {line.text}
@@ -307,7 +314,7 @@ export default function App() {
       )}
       {(!SHOT || Q.has('hint')) && <Hint text={t('hint_sweep')} hidden={touched} toy="sweep" />}
       {OG && (
-        <div className="pointer-events-none fixed inset-y-0 left-0 flex w-[40%] flex-col justify-center gap-3 pl-[5%] text-[#2B2A28]">
+        <div className="pointer-events-none fixed left-[7%] top-1/2 flex w-[36%] -translate-y-1/2 flex-col justify-center gap-3 rounded-3xl bg-[#FBF6EA]/92 px-[3%] py-9 text-[#2B2A28] shadow-[0_10px_30px_rgba(40,30,20,.28)]">
           <div className="text-[68px] font-extrabold leading-none tracking-tight">{t('name_sweep')}</div>
           <div className="max-w-[17ch] text-[26px] leading-snug text-[#2B2A28]/80">{t('sweep_g1')}</div>
           <div className="mt-2 font-mono text-[18px] text-[#B3261E]">sweep.integ.life</div>

@@ -47,6 +47,12 @@ export const sound = {
   unlock() {
     audio.unlock()
   },
+  /** create the audio context and the sweeping voice while idle, so the first touch does not pay for them */
+  prewarm() {
+    if (STILL) return
+    audio.prewarm()
+    sweepVoice()
+  },
   /** the broom moving at `speed` px/s, carrying `carried` pieces */
   sweep(speed: number, carried: number) {
     if (quiet()) return sound.stop()
