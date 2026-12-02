@@ -58,6 +58,10 @@ export interface GameHooks {
   onTapCoin?(): void
   /** the sender's pieces spilled out from under the sofa */
   onGiftSpill?(n: number): void
+  /** a new room was laid (after a room done) */
+  onRoom?(room: number): void
+  /** the line was left behind when the room changed */
+  onLineLeft?(tries: number): void
 }
 
 export interface GameApi {
@@ -601,7 +605,8 @@ export function startGame(host: HTMLElement, hooks: GameHooks, cjk: boolean, roo
   // ---------------------------------------------------------------- the room's rules for the sweeper
   const roomRules = {
     take(p: Piece, x: number, y: number): 'pan' | 'under' | null {
-      if (x < SOFA.x1 && y > SOFA.y0 && y < SOFA.y1) return 'under'
+      // the sofa does not take back what it gave back (endStroke puts them out at its edge)
+      if (x < SOFA.x1 && y > SOFA.y0 && y < SOFA.y1) return p.kind === 'sock' || p.kind === 'coin' ? null : 'under'
       if (p.kind !== 'sock' && p.kind !== 'coin' && inPanArea(x, y) && panLocal(x, y).a > 3) return 'pan'
       return null
     },
@@ -796,6 +801,13 @@ export function startGame(host: HTMLElement, hooks: GameHooks, cjk: boolean, roo
     // pieces pushed out of the door come back in on the wind
     let out = 0
     for (const p of pieces) {
+      if (p.state === 'rest' && (p.kind === 'sock' || p.kind === 'coin') && p.x < SOFA.x1 + 12 && p.y > SOFA.y0 - 10 && p.y < SOFA.y1 + 10) {
+        grid.remove(p)
+        markDirty(p.x, p.y, RADIUS[p.kind] + 2)
+        p.x = SOFA.x1 + 16 + Math.random() * 8
+        grid.add(p)
+        stamp(p)
+      }
       if (p.state === 'rest' && p.y < DOOR.y0) {
         grid.remove(p)
         markDirty(p.x, p.y, RADIUS[p.kind] + 2)
@@ -831,7 +843,16 @@ export function startGame(host: HTMLElement, hooks: GameHooks, cjk: boolean, roo
       hooks.onRoomDone?.(roomNo, (performance.now() - roomStart) / 1000, roomStrokes)
       if (!SHOT)
         window.setTimeout(() => {
-          layRoom((roomNo % 4) + 1)
+          // the four rooms in order, then shuffled (never the same one twice running)
+          let next = roomNo + 1
+          if (visit.rooms >= 4 || next > 4) {
+            next = 1 + Math.floor(Math.random() * 3)
+            if (next >= roomNo) next++
+          }
+          // the line goes with the room it was in
+          if (line) hooks.onLineLeft?.(linePushes)
+          layRoom(next)
+          hooks.onRoom?.(next)
           drawFloor()
           drawRestAll()
           bakePanContents()
@@ -1024,7 +1045,9 @@ export function startGame(host: HTMLElement, hooks: GameHooks, cjk: boolean, roo
     sw.place(x, y)
     sw.lifted = false
     lastMove = { t: performance.now(), x, y }
+    aim = { x, y }
   }
+  let aim: { x: number; y: number } | null = null
   const onMove = (e: PointerEvent) => {
     const [x, y] = toRoom(e)
     if (coinTouch) {
@@ -1042,6 +1065,15 @@ export function startGame(host: HTMLElement, hooks: GameHooks, cjk: boolean, roo
       return
     }
     if (!pressed) return
+    if (aim) {
+      // a new stroke: the first 6 px set which way the broom faces, so the first move is never "backwards"
+      const d = Math.hypot(x - aim.x, y - aim.y)
+      if (d < 6) return
+      sw.edge.dx = (x - aim.x) / d
+      sw.edge.dy = (y - aim.y) / d
+      sw.place(aim.x, aim.y)
+      aim = null
+    }
     sweepTo(x, y)
     // the sound follows the broom's speed; backwards (lifted) it is silent at once
     const t = performance.now()
