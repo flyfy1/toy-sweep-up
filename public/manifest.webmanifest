@@ -1,0 +1,40 @@
+{
+  "name": "Sweep Up · integ.life",
+  "short_name": "Sweep Up",
+  "description": "Grandma's living-room floor after New Year: sunflower-seed shells, sweet wrappers, peanut shells and bits of peel on terrazzo. Push them into piles with a sorghum broom, some escaping off both ends, and into a tin dustpan. Then the thin line of dust in front of the dustpan that never goes in. There is always under the sofa. A tiny tidying toy, no sign-up.",
+  "lang": "en",
+  "start_url": "/",
+  "scope": "/",
+  "display": "fullscreen",
+  "orientation": "any",
+  "background_color": "#8E9A8C",
+  "theme_color": "#8E9A8C",
+  "categories": [
+    "games",
+    "entertainment",
+    "lifestyle"
+  ],
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    },
+    {
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}
