@@ -48,10 +48,20 @@ let booted = false
 const LIGHT_PILL =
   'inline-flex min-h-[40px] items-center gap-2 rounded-full border border-[#4A3A2C]/12 bg-[#FFF9F0]/82 px-[14px] text-sm font-medium leading-none text-[#4A3A2C]/90 shadow-[inset_0_1px_0_rgba(255,255,255,.7),0_4px_14px_rgba(74,58,44,.16)] backdrop-blur-md'
 
+/** CSS px from the top for the hint. On a phone its default place (80 px from the bottom) is across the broom and
+ *  the dustpan, the two things it is about; it goes on the open floor above them. A wide screen keeps the default. */
+const hintTopFor = (): number | undefined => (window.innerWidth < 600 ? Math.round(window.innerHeight * 0.66) : undefined)
+
 export default function App() {
   const host = useRef<HTMLDivElement>(null)
   const api = useRef<GameApi | null>(null)
   const [touched, setTouched] = useState(false)
+  const [hintTop, setHintTop] = useState(hintTopFor)
+  useEffect(() => {
+    const on = () => setHintTop(hintTopFor())
+    window.addEventListener('resize', on)
+    return () => window.removeEventListener('resize', on)
+  }, [])
   const [card, setCard] = useState('')
   const [line, setLine] = useState<Line | null>(null)
   const [granny, setGranny] = useState<Line | null>(null)
@@ -316,7 +326,7 @@ export default function App() {
           </div>
         </div>
       )}
-      {(!SHOT || Q.has('hint')) && <Hint text={t('hint_sweep')} hidden={touched} toy="sweep" />}
+      {(!SHOT || Q.has('hint')) && <Hint text={t('hint_sweep')} hidden={touched} toy="sweep" top={hintTop} />}
       {OG && (
         <div className="pointer-events-none fixed left-[7%] top-1/2 flex w-[36%] -translate-y-1/2 flex-col justify-center gap-3 rounded-3xl bg-[#FBF6EA]/92 px-[3%] py-9 text-[#2B2A28] shadow-[0_10px_30px_rgba(40,30,20,.28)]">
           <div className="text-[68px] font-extrabold leading-none tracking-tight">{t('name_sweep')}</div>
